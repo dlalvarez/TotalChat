@@ -1,12 +1,13 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.bootstrap import verify_password
+from app.auth.rate_limit import login_limiter
 from app.auth.jwt import AuthTokenError, create_access_token, decode_access_token
 from app.db.session import get_db_session
 from app.models.public import Tenant, User, UserTenant
@@ -69,10 +70,18 @@ def get_current_admin_user(credentials: HTTPAuthorizationCredentials | None = De
 
 
 @router.post("/login")
-def login(payload: LoginRequest, session: Session = Depends(get_db_session)):
+def login(payload: LoginRequest, request: Request, session: Session = Depends(get_db_session)):
+    keys = (f"ip:{request.client.host if request.client else 'unknown'}", f"email:{payload.email.lower()}")
+    wait = login_limiter.retry_after(*keys)
+    if wait:
+        error = _api_error("RATE_LIMITED", "Too many failed login attempts. Try again later.", 429)
+        error.headers = {"Retry-After": str(wait)}
+        raise error
     user = session.scalar(select(User).where(User.email == payload.email.lower()))
     if user is None or user.status != "active" or not verify_password(payload.password, user.password_hash):
+        login_limiter.record_failure(*keys)
         raise _api_error("AUTHENTICATION_REQUIRED", "Invalid email or password.", 401)
+    login_limiter.reset(*keys)
     if not _active_tenants(session, user.id):
         raise _api_error("AUTHORIZATION_FAILED", "User has no active tenant access.", 403)
     try:

@@ -161,3 +161,33 @@ def test_admin_route_still_requires_tenant_header(auth_session):
         clear_overrides()
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "AUTHENTICATION_REQUIRED"
+
+
+def test_login_is_rate_limited_after_repeated_failures(auth_session):
+    create_user_tenant(auth_session)
+    override_session(auth_session)
+    try:
+        client = TestClient(app)
+        wrong = {"email": "admin@example.com", "password": "nope"}
+        statuses = [client.post("/api/auth/login", json=wrong).status_code for _ in range(5)]
+        blocked = client.post("/api/auth/login", json={"email": "admin@example.com", "password": "secret"})
+    finally:
+        clear_overrides()
+    assert statuses == [401] * 5
+    assert blocked.status_code == 429
+    assert blocked.json()["error"]["code"] == "RATE_LIMITED"
+    assert 0 < int(blocked.headers["Retry-After"]) <= 900
+
+
+def test_successful_login_resets_the_failure_count(auth_session):
+    create_user_tenant(auth_session)
+    override_session(auth_session)
+    try:
+        client = TestClient(app)
+        for _ in range(4):
+            client.post("/api/auth/login", json={"email": "admin@example.com", "password": "nope"})
+        assert client.post("/api/auth/login", json={"email": "admin@example.com", "password": "secret"}).status_code == 200
+        for _ in range(4):
+            assert client.post("/api/auth/login", json={"email": "admin@example.com", "password": "nope"}).status_code == 401
+    finally:
+        clear_overrides()

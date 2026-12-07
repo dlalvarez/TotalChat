@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     telegram_bot_token: str | None = None
     telegram_bot_identifier: str | None = None
     telegram_webhook_secret: str | None = None
+    telegram_tokens_dir: str | None = None
 
     @property
     def effective_llm_api_key(self) -> str | None:

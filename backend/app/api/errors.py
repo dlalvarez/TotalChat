@@ -31,7 +31,10 @@ async def domain_error_handler(_request: Request, exc: Exception) -> JSONRespons
 async def http_error_handler(_request: Request, exc: HTTPException) -> JSONResponse:
     detail = exc.detail
     if isinstance(detail, dict) and {"code", "message"}.issubset(detail):
-        return api_error_response(detail["code"], detail["message"], exc.status_code, detail.get("details") or {})
+        response = api_error_response(detail["code"], detail["message"], exc.status_code, detail.get("details") or {})
+        if exc.headers:
+            response.headers.update(exc.headers)
+        return response
     return api_error_response("INTERNAL_ERROR", "Internal server error.", exc.status_code)
 
 

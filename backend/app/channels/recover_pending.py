@@ -28,7 +28,7 @@ from app.tenancy.schema import is_valid_tenant_schema_name
 
 logger = logging.getLogger(__name__)
 
-ServiceFactory = Callable[[Session], TelegramWebhookService]
+ServiceFactory = Callable[..., TelegramWebhookService]
 
 
 def find_unanswered(
@@ -60,6 +60,7 @@ def recover_schema(
     now: datetime,
     max_age: timedelta,
     min_age: timedelta,
+    bot_identifier: str | None = None,
 ) -> int:
     if not is_valid_tenant_schema_name(schema_name):
         raise ValueError("Invalid tenant schema name")
@@ -72,6 +73,7 @@ def recover_schema(
             update_id=int(message.raw_payload["update_id"]),
             chat_id=int(message.raw_payload["chat_id"]),
             text=message.content,
+            bot_identifier=bot_identifier,
         )
         for message in find_unanswered(session, now=now, max_age=max_age, min_age=min_age)
         if {"update_id", "chat_id"} <= set(message.raw_payload or {})
@@ -93,7 +95,7 @@ def recover_all(
 ) -> dict[str, int]:
     moment = now or datetime.now(timezone.utc)
     tenants = session.execute(
-        select(Tenant.id, Tenant.schema_name)
+        select(Tenant.id, Tenant.schema_name, TenantChannel.external_identifier)
         .join(TenantChannel, TenantChannel.tenant_id == Tenant.id)
         .where(
             Tenant.status == "active",
@@ -104,11 +106,12 @@ def recover_all(
     ).all()
     session.rollback()
     results: dict[str, int] = {}
-    for tenant_id, schema_name in tenants:
+    for tenant_id, schema_name, bot_identifier in tenants:
         try:
             results[schema_name] = recover_schema(
                 session, tenant_id=tenant_id, schema_name=schema_name,
-                service_factory=service_factory, now=moment, max_age=max_age, min_age=min_age,
+                service_factory=lambda s, bot=bot_identifier: service_factory(s, bot),
+                now=moment, max_age=max_age, min_age=min_age, bot_identifier=bot_identifier,
             )
         except Exception as exc:
             session.rollback()
@@ -137,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     with get_session_factory()() as session:
         results = recover_all(
             session,
-            lambda s: build_telegram_service(s, settings),
+            lambda s, bot=None: build_telegram_service(s, settings, bot),
             max_age=timedelta(hours=args.max_age_hours),
             min_age=timedelta(seconds=args.min_age_seconds),
         )
