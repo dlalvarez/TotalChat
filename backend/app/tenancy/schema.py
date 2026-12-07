@@ -400,7 +400,7 @@ def apply_semantic_documents_tenant_migration(connection: Connection, schema_nam
     from app.core.config import get_settings
 
     dimensions = get_settings().embedding_dimensions
-    connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+    connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public"))
     connection.execute(
         text(
             f'''
