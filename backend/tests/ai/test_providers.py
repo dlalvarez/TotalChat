@@ -74,7 +74,7 @@ def test_deepinfra_client_configuration_and_normalized_responses():
     assert completion_calls == [{
         "model": "Qwen/Qwen3.6-35B-A3B",
         "messages": [{"role": "user", "content": "hola"}],
-        "max_completion_tokens": 256,
+        "max_completion_tokens": 1024,
     }]
     assert response.content == "respuesta visible"
     assert response.model == "Qwen/Qwen3.6-35B-A3B"
@@ -158,7 +158,8 @@ def test_llm_operational_defaults_are_safe(monkeypatch):
     assert settings.llm_timeout_seconds == 30
     assert settings.llm_reasoning_effort is None
     assert settings.llm_max_retries == 0
-    assert settings.llm_max_completion_tokens == 256
+    assert settings.llm_max_completion_tokens == 1024
+    assert settings.llm_disable_thinking is False
 
 
 def test_llm_operational_environment_overrides(monkeypatch):
@@ -353,3 +354,48 @@ def test_documented_example_does_not_pair_openai_embedding_model_with_deepinfra(
     assert values["TOTALCHAT_LLM_MAX_RETRIES"] == "0"
     assert values["TOTALCHAT_LLM_MAX_COMPLETION_TOKENS"] == "256"
     assert "# TOTALCHAT_LLM_REASONING_EFFORT=none" in env_example.read_text()
+
+
+@pytest.mark.parametrize(
+    ("raw", "visible"),
+    [
+        ("respuesta", "respuesta"),
+        ("<think>pensando</think>\n\nHola, ¿en qué te ayudo?", "Hola, ¿en qué te ayudo?"),
+        ("  <THINK>x</THINK>Hola", "Hola"),
+        ("<think>se acabaron los tokens pensando", ""),
+        ("Texto con <think> en medio", "Texto con <think> en medio"),
+    ],
+)
+def test_inline_reasoning_block_is_removed_from_visible_content(raw, visible):
+    from app.ai.openai_compatible_provider import strip_reasoning_block
+
+    assert strip_reasoning_block(raw) == visible
+
+
+def test_disable_thinking_sends_chat_template_switch_with_reasoning_effort():
+    completion_calls = []
+    provider = OpenAICompatibleProvider(
+        provider_name="compatible",
+        base_url="https://compatible.invalid/v1",
+        api_key="fake-key",
+        model="model",
+        embeddings_model="embeddings",
+        reasoning_effort="low",
+        disable_thinking=True,
+        client_factory=lambda **kwargs: FakeClient(completion_calls=completion_calls),
+    )
+    provider.complete([LLMMessage(role="user", content="hola")])
+
+    assert completion_calls[0]["extra_body"] == {
+        "reasoning_effort": "low",
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
+
+
+def test_factory_forwards_disable_thinking(monkeypatch):
+    monkeypatch.setenv("TOTALCHAT_LLM_DISABLE_THINKING", "true")
+    get_settings.cache_clear()
+    try:
+        assert create_llm_provider().disable_thinking is True
+    finally:
+        get_settings.cache_clear()

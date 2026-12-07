@@ -35,6 +35,7 @@ from app.ai.conversation_state import (
     SelectedConversationService,
     SuggestedConversationService,
 )
+from app.ai.openai_compatible_provider import strip_reasoning_block
 from app.ai.providers import LLMMessage, LLMProvider
 from app.ai.service_tools import ServiceRepository
 from app.models.tenant import ConversationSession, Message
@@ -171,7 +172,7 @@ class NaturalConversationAgentInvoker:
                 intent=InitialConversationIntent.CASUAL_CONVERSATION
             )
         try:
-            payload = json.loads(response.content)
+            payload = json.loads(extract_json_object(response.content))
             return InitialConversationProposal.model_validate(payload)
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
             # Never silent: a failed parse leaves the booking state untouched, so
@@ -211,6 +212,23 @@ def classify_proposal_failure(content: object) -> str:
     except json.JSONDecodeError:
         return "invalid_json"
     return "schema_mismatch"
+
+
+def extract_json_object(content: str) -> str:
+    """Return the outermost JSON object from common model wrappings.
+
+    Tolerates an inline reasoning block, a Markdown code fence, or a short lead-in
+    sentence. Validation still happens against the strict proposal schema.
+    """
+
+    text = strip_reasoning_block(content).strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[1] if "\n" in text else ""
+        text = text.rsplit("```", 1)[0]
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end < start:
+        return text
+    return text[start:end + 1]
 
 
 def update_initial_booking_context(
