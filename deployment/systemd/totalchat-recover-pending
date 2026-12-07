@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Answers Telegram messages accepted by the webhook but left without a reply
+# (process restarted mid-turn). Run by totalchat-recover-pending.timer.
+# It needs the same environment as the API: reuse every export of the start script.
+set -euo pipefail
+
+START_SCRIPT="$(dirname "$(readlink -f "$0")")/totalchat-api-start"
+# shellcheck disable=SC1090
+source <(grep -E '^(export |POSTGRES_)' "$START_SCRIPT")
+
+cd ~/projects/totalchat/backend
+source .venv/bin/activate
+exec python3 -m app.channels.recover_pending --max-age-hours 24 --min-age-seconds 90

@@ -23,6 +23,9 @@ class IntakeSpy:
     calls: list[tuple[TelegramUpdate, str]] = field(default_factory=list)
     persisted: list[dict[str, object]] = field(default_factory=list)
 
+    def accept(self, update: TelegramUpdate, *, bot_identifier: str) -> TelegramIntakeResult:
+        return self.process(update, bot_identifier=bot_identifier)
+
     def process(self, update: TelegramUpdate, *, bot_identifier: str) -> TelegramIntakeResult:
         self.calls.append((update, bot_identifier))
         if self.accepted:

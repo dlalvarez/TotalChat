@@ -19,7 +19,7 @@ from typing import Any, Mapping, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.agent_prompt import (
@@ -46,7 +46,7 @@ TECHNICAL_FALLBACK = (
 )
 MAX_TOOL_ROUNDS = 4
 HISTORY_LIMIT = 20
-HISTORY_BATCH_SIZE = 40
+HISTORY_SCAN = 200
 MAX_MESSAGE_CHARS = 2_000
 DEFAULT_TIMEZONE = "America/Bogota"
 
@@ -155,7 +155,7 @@ class BookingAgentInvoker:
             ),
             LLMMessage(role="system", content=sheet.render()),
         ]
-        for item in load_visible_history(self._session, conversation_id):
+        for item in load_visible_history(self._session, conversation_id, current_text=message_text):
             messages.append(LLMMessage(
                 role="user" if item.direction == "incoming" else "assistant",
                 content=item.content[:MAX_MESSAGE_CHARS],
@@ -195,46 +195,34 @@ def _active_tenant_context(session: Session, tenant_id: UUID) -> TenantContext |
 
 
 def load_visible_history(
-    session: Session, conversation_id: UUID, *, limit: int = HISTORY_LIMIT
+    session: Session,
+    conversation_id: UUID,
+    *,
+    current_text: str | None = None,
+    limit: int = HISTORY_LIMIT,
 ) -> list[Message]:
-    """Last ``limit`` delivered messages, oldest first, excluding the current one.
+    """Last ``limit`` delivered messages before the one being answered, oldest first.
 
-    Walks backward in keyset pages ordered by ``(created_at, id)``; served by the
-    index added in PR 3.1. The newest incoming message is the one being answered.
+    Anything newer than the current message (the user may have kept typing while
+    this turn waited for the conversation lock) is left for its own turn. The
+    current message is the newest incoming one with ``current_text``; without a
+    match, the newest incoming message is assumed. Served by the index
+    ``ix_messages_conversation_created`` (migration 011).
     """
 
-    visible: list[Message] = []
-    cursor: tuple[datetime, UUID] | None = None
-    current_skipped = False
-    while len(visible) < limit:
-        conditions = [Message.conversation_session_id == conversation_id]
-        if cursor is not None:
-            created_at, message_id = cursor
-            conditions.append(or_(
-                Message.created_at < created_at,
-                and_(Message.created_at == created_at, Message.id < message_id),
-            ))
-        batch = list(session.scalars(
-            select(Message)
-            .where(*conditions)
-            .order_by(Message.created_at.desc(), Message.id.desc())
-            .limit(HISTORY_BATCH_SIZE)
-        ).all())
-        if not batch:
-            break
-        for message in batch:
-            if not current_skipped and message.direction == "incoming":
-                current_skipped = True
-                continue
-            if _is_visible(message):
-                visible.append(message)
-                if len(visible) == limit:
-                    break
-        oldest = batch[-1]
-        cursor = (oldest.created_at, oldest.id)
-        if len(batch) < HISTORY_BATCH_SIZE:
-            break
-    return list(reversed(visible))
+    recent = list(session.scalars(
+        select(Message)
+        .where(Message.conversation_session_id == conversation_id)
+        .order_by(Message.created_at.desc(), Message.id.desc())
+        .limit(HISTORY_SCAN)
+    ).all())
+    incoming = [index for index, m in enumerate(recent) if m.direction == "incoming"]
+    current = next(
+        (index for index in incoming if current_text is not None and recent[index].content == current_text),
+        incoming[0] if incoming else -1,
+    )
+    older = recent[current + 1:]
+    return list(reversed([m for m in older if _is_visible(m)][:limit]))
 
 
 def _is_visible(message: Message) -> bool:
