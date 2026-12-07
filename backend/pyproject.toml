@@ -23,6 +23,11 @@ test = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = "-m 'not llm and not postgres'"
+markers = [
+    "llm: evaluation against the real language model; run with -m llm (needs TOTALCHAT_LLM_API_KEY)",
+    "postgres: integration tests against PostgreSQL; run with -m postgres (needs TOTALCHAT_TEST_DATABASE_URL)",
+]
 
 [build-system]
 requires = ["setuptools>=68", "wheel"]

@@ -16,7 +16,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.ai.conversation_runtime import TECHNICAL_FALLBACK
+from app.ai.agent_runtime import TECHNICAL_FALLBACK
 from app.channels.base import ConversationAgentInvoker
 from app.models.tenant import ConversationSession, Message
 from app.tenancy.resolver import TenantResolver

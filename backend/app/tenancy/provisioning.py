@@ -11,6 +11,7 @@ from app.models.public import Tenant
 from app.tenancy.context import TenantContext
 from app.tenancy.schema import (
     apply_base_tenant_migration,
+    apply_booking_integrity_tenant_migration,
     apply_booking_domain_tenant_migration,
     create_tenant_schema,
     generate_tenant_schema_name,
@@ -93,6 +94,7 @@ class TenantProvisioningService:
         create_tenant_schema(connection, schema_name)
         apply_base_tenant_migration(connection, schema_name)
         apply_booking_domain_tenant_migration(connection, schema_name)
+        apply_booking_integrity_tenant_migration(connection, schema_name)
 
         schema_action = "schema_exists" if schema_exists else "schema_created"
         if schema_new_tenant and not schema_exists:

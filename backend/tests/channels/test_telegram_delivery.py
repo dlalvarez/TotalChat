@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from app.ai.conversation_runtime import ConversationTurnResult
+from app.ai.agent_runtime import ConversationTurnResult
 from app.channels.telegram import TelegramUpdate, TelegramWebhookService
 from app.models.tenant import ConversationSession, Message
 from app.tenancy.context import TenantContext

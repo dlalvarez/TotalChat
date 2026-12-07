@@ -24,7 +24,8 @@ class OpenAICompatibleProvider:
         capture_reasoning: bool = False,
         reasoning_effort: str | None = None,
         max_retries: int = 0,
-        max_completion_tokens: int = 256,
+        max_completion_tokens: int = 1024,
+        disable_thinking: bool = False,
         client_factory: Callable[..., Any] | None = None,
     ) -> None:
         self.provider_name = provider_name
@@ -37,6 +38,7 @@ class OpenAICompatibleProvider:
         self.reasoning_effort = reasoning_effort
         self.max_retries = max_retries
         self.max_completion_tokens = max_completion_tokens
+        self.disable_thinking = disable_thinking
         self._client_factory = client_factory
         self._client: Any | None = None
 
@@ -69,11 +71,18 @@ class OpenAICompatibleProvider:
                 }} for tool in tools
             ]
             completion_kwargs["tool_choice"] = "auto"
+        extra_body: dict[str, Any] = {}
         if self.reasoning_effort is not None:
-            completion_kwargs["extra_body"] = {"reasoning_effort": self.reasoning_effort}
+            extra_body["reasoning_effort"] = self.reasoning_effort
+        if self.disable_thinking:
+            # Honoured by chat templates with a thinking switch (Qwen3 on vLLM and
+            # compatible hosts). Providers that ignore it are unaffected.
+            extra_body["chat_template_kwargs"] = {"enable_thinking": False}
+        if extra_body:
+            completion_kwargs["extra_body"] = extra_body
         response = self._get_client().chat.completions.create(**completion_kwargs)
         choice = response.choices[0]
-        content = choice.message.content or ""
+        content = strip_reasoning_block(choice.message.content or "")
         tool_calls = tuple(
             LLMToolCall(
                 id=call.id,
@@ -124,3 +133,18 @@ class OpenAICompatibleProvider:
         except ImportError as exc:
             raise RuntimeError("The openai package must be installed before using an AI provider") from exc
         return OpenAI
+
+
+def strip_reasoning_block(content: str) -> str:
+    """Drop a leading inline reasoning block that some hosts return in content.
+
+    An unterminated block means the token budget ran out while reasoning, so no
+    visible answer exists and an empty string is returned.
+    """
+
+    if not content.lstrip().lower().startswith("<think>"):
+        return content
+    end = content.lower().find("</think>")
+    if end == -1:
+        return ""
+    return content[end + len("</think>"):].lstrip()
