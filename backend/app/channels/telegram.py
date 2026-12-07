@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 from pathlib import Path
@@ -17,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai.agent_runtime import TECHNICAL_FALLBACK
+from app.ai.booking_sheet import BookingSheet
 from app.channels.base import ConversationAgentInvoker
 from app.models.tenant import ConversationSession, Message
 from app.tenancy.resolver import TenantResolver
@@ -24,6 +26,16 @@ from app.tenancy.schema import is_valid_tenant_schema_name
 
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_SESSION_IDLE_TIMEOUT = timedelta(hours=24)
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    """SQLite returns naive datetimes; PostgreSQL TIMESTAMPTZ returns aware ones."""
+
+    if value is None or value.tzinfo is not None:
+        return value
+    return value.replace(tzinfo=timezone.utc)
 
 
 class TelegramChat(BaseModel):
@@ -103,6 +115,7 @@ class TelegramWebhookService:
     session: Session
     agent_invoker: ConversationAgentInvoker | None = None
     telegram_client: TelegramClient | None = None
+    session_idle_timeout: timedelta = DEFAULT_SESSION_IDLE_TIMEOUT
 
     def process(self, update: TelegramUpdate, *, bot_identifier: str) -> TelegramIntakeResult:
         """Accept and answer synchronously (tests, recovery). The webhook uses
@@ -234,21 +247,46 @@ class TelegramWebhookService:
             self._deliver_pending(outgoing.id, chat_id=turn.chat_id, schema_name=turn.schema_name)
 
     def _get_or_create_conversation(self, external_user_id: str) -> UUID:
-        def find() -> UUID | None:
+        """Return the user's open session, opening a new one after inactivity.
+
+        A session idle for longer than ``session_idle_timeout`` is closed and a
+        fresh one starts with an empty booking sheet, so weeks-old choices do not
+        resurface. Only the conversation summary is carried over.
+        """
+
+        now = datetime.now(timezone.utc)
+
+        def find() -> ConversationSession | None:
             return self.session.execute(
-                select(ConversationSession.id).where(
+                select(ConversationSession).where(
                     ConversationSession.channel_type == "telegram",
                     ConversationSession.external_user_id == external_user_id,
+                    ConversationSession.closed_at.is_(None),
                 )
             ).scalar_one_or_none()
 
-        existing = find()
-        if existing is not None:
-            return existing
-        conversation = ConversationSession(channel_type="telegram", external_user_id=external_user_id)
+        current = find()
+        carried_state: dict = {}
+        if current is not None:
+            last_activity = _aware(current.last_activity_at or current.updated_at or current.created_at)
+            if last_activity is None or now - last_activity <= self.session_idle_timeout:
+                current.last_activity_at = now
+                return current.id
+            current.closed_at = now
+            current.status = "closed"
+            summary = (current.state or {}).get("summary")
+            if summary:
+                carried_state = BookingSheet(summary=summary).dump()
+            self.session.flush()
+            logger.info("Conversation session closed reason=idle_timeout")
+
+        conversation = ConversationSession(
+            channel_type="telegram", external_user_id=external_user_id,
+            state=carried_state, last_activity_at=now,
+        )
         try:
-            # Two first messages of a new user can race; the unique constraint picks
-            # one winner and the loser reuses it instead of dropping the message.
+            # Two first messages of a new user can race; the unique index picks one
+            # winner and the loser reuses it instead of dropping the message.
             with self.session.begin_nested():
                 self.session.add(conversation)
                 self.session.flush()
@@ -256,7 +294,7 @@ class TelegramWebhookService:
             winner = find()
             if winner is None:
                 raise
-            return winner
+            return winner.id
         return conversation.id
 
     def _deliver_pending(self, message_id: UUID, *, chat_id: int, schema_name: str) -> None:

@@ -100,6 +100,7 @@ def apply_booking_domain_tenant_migration(connection: Connection, schema_name: s
     apply_virtual_link_columns_tenant_migration(connection, schema_name)
     apply_semantic_documents_tenant_migration(connection, schema_name)
     apply_conversation_messages_tenant_migration(connection, schema_name)
+    apply_conversation_lifecycle_tenant_migration(connection, schema_name)
 
 
 def apply_admin_cancellation_reason_tenant_migration(connection: Connection, schema_name: str) -> None:
@@ -604,6 +605,44 @@ def apply_booking_integrity_tenant_migration(connection: Connection, schema_name
             f'''
             INSERT INTO "{schema_name}".tenant_schema_migrations (version)
             VALUES ('011_booking_integrity')
+            ON CONFLICT (version) DO NOTHING
+            '''
+        )
+    )
+
+
+def apply_conversation_lifecycle_tenant_migration(connection: Connection, schema_name: str) -> None:
+    """Let a channel user have many sessions over time, only one of them open.
+
+    Adds ``last_activity_at`` and ``closed_at`` (nullable, no default: metadata-only
+    change) and swaps the full unique constraint for a partial unique index on
+    open sessions. The index is created before the constraint is dropped, so
+    uniqueness is never unenforced. Takes SHARE then ACCESS EXCLUSIVE locks on
+    conversation_sessions for the duration of the index build (small table).
+    """
+
+    if not is_valid_tenant_schema_name(schema_name):
+        raise ValueError("Invalid tenant schema name")
+    table = f'"{schema_name}".conversation_sessions'
+    connection.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS last_activity_at TIMESTAMPTZ"))
+    connection.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ"))
+    connection.execute(
+        text(
+            f'''
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_conversation_sessions_open
+            ON {table} (channel_type, external_user_id)
+            WHERE closed_at IS NULL
+            '''
+        )
+    )
+    connection.execute(
+        text(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS uq_conversation_sessions_channel_user")
+    )
+    connection.execute(
+        text(
+            f'''
+            INSERT INTO "{schema_name}".tenant_schema_migrations (version)
+            VALUES ('012_conversation_lifecycle')
             ON CONFLICT (version) DO NOTHING
             '''
         )

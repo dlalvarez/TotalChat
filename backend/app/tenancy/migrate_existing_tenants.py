@@ -11,6 +11,7 @@ from app.tenancy.schema import (
     apply_base_tenant_migration,
     apply_booking_integrity_tenant_migration,
     apply_booking_notes_tenant_migration,
+    apply_conversation_lifecycle_tenant_migration,
     apply_conversation_messages_tenant_migration,
     apply_semantic_documents_tenant_migration,
     apply_virtual_link_columns_tenant_migration,
@@ -31,6 +32,7 @@ TENANT_MIGRATIONS: tuple[PendingTenantMigration, ...] = (
     # 010 was missing here: tenants created before it never got conversation tables.
     PendingTenantMigration("010_conversation_messages", apply_conversation_messages_tenant_migration),
     PendingTenantMigration("011_booking_integrity", apply_booking_integrity_tenant_migration),
+    PendingTenantMigration("012_conversation_lifecycle", apply_conversation_lifecycle_tenant_migration),
 )
 
 

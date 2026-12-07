@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime, time
 from decimal import Decimal
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, Time, UniqueConstraint, func
+from sqlalchemy import JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, Time, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -227,7 +227,15 @@ class PatientContact(Base):
 class ConversationSession(TimestampMixin, Base):
     __tablename__ = "conversation_sessions"
     __table_args__ = (
-        UniqueConstraint("channel_type", "external_user_id", name="uq_conversation_sessions_channel_user"),
+        # One open session per channel user; closed sessions keep their history.
+        Index(
+            "uq_conversation_sessions_open",
+            "channel_type",
+            "external_user_id",
+            unique=True,
+            postgresql_where=text("closed_at IS NULL"),
+            sqlite_where=text("closed_at IS NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -237,6 +245,8 @@ class ConversationSession(TimestampMixin, Base):
     booking_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("bookings.id"))
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active", server_default="active")
     state: Mapped[dict] = mapped_column(tenant_json_type, nullable=False, default=dict, server_default="{}")
+    last_activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     messages: Mapped[list["Message"]] = relationship(back_populates="conversation_session")
 
 
