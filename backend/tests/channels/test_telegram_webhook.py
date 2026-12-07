@@ -1,4 +1,6 @@
 import uuid
+
+import pytest
 from dataclasses import dataclass, field
 
 from fastapi.testclient import TestClient
@@ -138,3 +140,57 @@ def test_service_does_not_write_when_channel_has_no_tenant(monkeypatch) -> None:
     assert result == TelegramIntakeResult(accepted=False, duplicate=False)
     assert conversation_count == 0
     assert message_count == 0
+
+
+def test_header_secret_route_accepts_valid_update() -> None:
+    spy = IntakeSpy()
+    response = make_client(spy).post(
+        "/api/webhooks/telegram",
+        json=UPDATE,
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-only-webhook-secret"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    assert len(spy.calls) == 1
+
+
+def test_header_secret_route_rejects_missing_or_wrong_header() -> None:
+    spy = IntakeSpy()
+    client = make_client(spy)
+    missing = client.post("/api/webhooks/telegram", json=UPDATE)
+    wrong = client.post(
+        "/api/webhooks/telegram",
+        json=UPDATE,
+        headers={"X-Telegram-Bot-Api-Secret-Token": "wrong-secret"},
+    )
+    assert missing.status_code == 404
+    assert wrong.status_code == 404
+    assert spy.calls == []
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"update_id": 41002, "message": {"message_id": 82, "chat": {"id": 90001}, "photo": [{"file_id": "x"}]}},
+        {"update_id": 41003, "edited_message": {"message_id": 81, "chat": {"id": 90001}, "text": "Hola!"}},
+        {"update_id": 41004, "callback_query": {"id": "cb", "data": "x"}},
+        {"update_id": 41005, "message": {"message_id": 83, "chat": {"id": 90001}, "sticker": {"file_id": "s"}}},
+    ],
+)
+def test_unsupported_update_kinds_are_acknowledged_without_processing(payload) -> None:
+    spy = IntakeSpy()
+    response = make_client(spy).post(
+        "/api/webhooks/telegram",
+        json=payload,
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-only-webhook-secret"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    assert spy.calls == []
+
+
+def test_malformed_body_with_wrong_secret_is_404_not_422() -> None:
+    spy = IntakeSpy()
+    response = make_client(spy).post("/api/webhooks/telegram/wrong-secret", json={"nope": 1})
+    assert response.status_code == 404
+    assert spy.calls == []
