@@ -315,3 +315,27 @@ def test_creator_contract_is_used_with_sheet_values(catalog):
     assert captured[0].modality == "in_person"
     assert captured[0].patient.phone == "3000000000"
     assert captured[0].starts_at.hour == 9
+
+
+def test_choices_are_locked_once_a_booking_exists(catalog):
+    box = toolbox(catalog)
+    call(box, "elegir_servicio", nombre="Consulta pediátrica")
+    call(box, "elegir_plan", nombre="Tarifa particular")
+    call(box, "consultar_horarios", desde=MONDAY.isoformat())
+    call(box, "elegir_horario", opcion=1)
+    call(box, "identificar_paciente", nombre_completo="Laura Gómez")
+    call(box, "confirmar_reserva", usuario_acepto_resumen=True)
+
+    call(box, "consultar_horarios", desde=MONDAY.isoformat())  # reading is still allowed
+    for name, args in [
+        ("elegir_horario", {"opcion": 1}),
+        ("elegir_servicio", {"nombre": "Medicina general con Dr. Luis Mora"}),
+        ("identificar_paciente", {"nombre_completo": "Otra Persona"}),
+    ]:
+        assert call(box, name, **args)["resultado"] == "reserva_ya_creada"
+    assert box.sheet.booking_id is not None
+    session, _ = catalog
+    assert session.query(Booking).count() == 1
+
+    assert call(box, "reiniciar_reserva")["resultado"] == "reiniciada"
+    assert call(box, "elegir_servicio", nombre="Consulta pediátrica")["resultado"] == "registrado"

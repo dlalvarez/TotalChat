@@ -41,6 +41,9 @@ _MODALITY_BY_WORD = {
     "virtual": "virtual", "telemedicina": "virtual", "videollamada": "virtual",
 }
 _MODALITY_LABELS = {"in_person": "presencial", "virtual": "virtual"}
+_LOCKED_AFTER_BOOKING = frozenset({
+    "elegir_servicio", "elegir_modalidad", "elegir_plan", "elegir_horario", "identificar_paciente",
+})
 
 
 # ---- booking creation port ------------------------------------------------
@@ -210,7 +213,15 @@ class BookingToolbox:
         if not isinstance(arguments, dict):
             logger.warning("Booking tool rejected reason=invalid_arguments tool=%s", name)
             return {"resultado": "argumentos_invalidos"}
-        result = handler(arguments)
+        if self.sheet.booking_id is not None and name in _LOCKED_AFTER_BOOKING:
+            # A created booking is real occupancy in the DB. Changing the sheet now
+            # would let a second confirmation create a duplicate booking.
+            result: dict[str, Any] = {
+                "resultado": "reserva_ya_creada",
+                "estado": BOOKING_STATUS_LABELS.get(self.sheet.booking_status or "", "registrada"),
+            }
+        else:
+            result = handler(arguments)
         logger.info("Booking tool executed tool=%s resultado=%s", name, result.get("resultado"))
         return result
 
