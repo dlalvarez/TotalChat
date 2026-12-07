@@ -170,7 +170,7 @@ Entregables:
 - Pagos.
 - Links virtuales.
 
-## Fase 7 — LangGraph Booking Agent
+## Fase 7 — Booking Agent (LangGraph descartado por DEV-001)
 
 Objetivo: agente conversacional.
 
@@ -235,6 +235,10 @@ de reservas y pagos se incorporarán incrementalmente. Después de 8A.10, la bas
 interna de disponibilidad queda validada, pero su exposición al agente requiere
 una fase posterior autorizada. El contrato rector de esta secuencia está en
 [`CONVERSATION_ORCHESTRATION.md`](CONVERSATION_ORCHESTRATION.md).
+
+### Fase 8B — Agente con tools y ficha de reserva (DEV-001)
+
+Estado: implementada en `develop-Claude` (PRs #74-#86). Reemplaza la secuencia 8A.6-8A.9: un agente con tool-calling, ficha de reserva escrita solo por tools, prompt ≤ 250 palabras, set de evaluación de diálogos, restricción anti doble reserva, turnos serializados por conversación y ciclo de vida de sesión. Detalle en `docs/CONVERSATION_ORCHESTRATION.md`.
 
 ## Fase 9 — Recordatorios y confirmación
 
