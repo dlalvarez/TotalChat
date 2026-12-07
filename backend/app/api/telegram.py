@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.ai.agent_prompt import ConversationAssistantIdentity
 from app.ai.agent_runtime import BookingAgentInvoker
 from app.ai.providers import create_llm_provider
+from app.channels.telegram_bots import find_active_channel, read_bot_token, verify_webhook_secret
 from app.channels.telegram import (
     PendingTurn,
     TelegramHTTPClient,
@@ -33,8 +34,11 @@ def get_telegram_service(
     return build_telegram_service(session, settings)
 
 
-def build_telegram_service(session: Session, settings: Settings) -> TelegramWebhookService:
-    client = TelegramHTTPClient(settings.telegram_bot_token) if settings.telegram_bot_token else None
+def build_telegram_service(
+    session: Session, settings: Settings, bot_identifier: str | None = None
+) -> TelegramWebhookService:
+    token = bot_token_for(settings, bot_identifier)
+    client = TelegramHTTPClient(token) if token else None
     invoker = BookingAgentInvoker(
         session,
         create_llm_provider(),
@@ -54,6 +58,14 @@ def build_telegram_service(session: Session, settings: Settings) -> TelegramWebh
     )
 
 
+def bot_token_for(settings: Settings, bot_identifier: str | None) -> str | None:
+    """The legacy single bot uses TOTALCHAT_TELEGRAM_BOT_TOKEN; others, their token file."""
+
+    if bot_identifier is None or bot_identifier == settings.telegram_bot_identifier:
+        return settings.telegram_bot_token or read_bot_token(settings.telegram_tokens_dir, bot_identifier or "")
+    return read_bot_token(settings.telegram_tokens_dir, bot_identifier)
+
+
 TurnAnswerer = Callable[[PendingTurn], None]
 
 
@@ -67,7 +79,7 @@ def get_turn_answerer(settings: Settings = Depends(get_settings)) -> TurnAnswere
     def answer(turn: PendingTurn) -> None:
         with get_session_factory()() as session:
             try:
-                build_telegram_service(session, settings).answer(turn)
+                build_telegram_service(session, settings, turn.bot_identifier).answer(turn)
             except Exception as exc:
                 logger.error("Telegram background turn failed exception_type=%s", type(exc).__name__)
 
@@ -156,3 +168,34 @@ def _parse_supported_update(payload: Any) -> TelegramUpdate | None:
             if isinstance(payload, dict) else type(payload).__name__,
         )
         return None
+
+
+@router.post("/bots/{bot_identifier}")
+def telegram_bot_webhook(
+    bot_identifier: str,
+    background_tasks: BackgroundTasks,
+    payload: Any = Body(default=None),
+    secret_token: str | None = Header(default=None, alias=TELEGRAM_SECRET_HEADER),
+    session: Session = Depends(get_db_session),
+    service: TelegramWebhookService = Depends(get_telegram_service),
+    answer_turn: TurnAnswerer = Depends(get_turn_answerer),
+) -> dict[str, bool]:
+    """Multi-tenant entry point: one route per bot, one secret per bot.
+
+    The tenant comes from ``public.tenant_channels`` by bot identifier and the
+    header secret is checked against that channel's hash, so a secret leaked
+    for one tenant's bot cannot inject messages into another tenant.
+    """
+
+    channel = find_active_channel(session, bot_identifier)
+    if channel is None or not verify_webhook_secret(secret_token, channel.webhook_secret_hash):
+        raise HTTPException(status_code=404, detail="Webhook not found")
+    session.rollback()  # end the lookup transaction before tenant-scoped work
+    update = _parse_supported_update(payload)
+    if update is None:
+        return {"ok": True}
+    turn = service.accept(update, bot_identifier=bot_identifier)
+    if isinstance(turn, PendingTurn):
+        background_tasks.add_task(answer_turn, turn)
+    return {"ok": True}
+

@@ -108,6 +108,7 @@ class PendingTurn:
     update_id: int
     chat_id: int
     text: str
+    bot_identifier: str | None = None
 
 
 @dataclass(slots=True)
@@ -176,6 +177,7 @@ class TelegramWebhookService:
             update_id=update.update_id,
             chat_id=update.message.chat.id,
             text=update.message.text,
+            bot_identifier=bot_identifier,
         )
 
     def answer(self, turn: "PendingTurn") -> None:
