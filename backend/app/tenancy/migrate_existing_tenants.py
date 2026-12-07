@@ -9,7 +9,9 @@ from sqlalchemy.engine import Connection, Engine
 from app.core.config import get_settings
 from app.tenancy.schema import (
     apply_base_tenant_migration,
+    apply_booking_integrity_tenant_migration,
     apply_booking_notes_tenant_migration,
+    apply_conversation_messages_tenant_migration,
     apply_semantic_documents_tenant_migration,
     apply_virtual_link_columns_tenant_migration,
     is_valid_tenant_schema_name,
@@ -26,6 +28,9 @@ TENANT_MIGRATIONS: tuple[PendingTenantMigration, ...] = (
     PendingTenantMigration("007_booking_notes", apply_booking_notes_tenant_migration),
     PendingTenantMigration("008_virtual_appointment_links", apply_virtual_link_columns_tenant_migration),
     PendingTenantMigration("009_semantic_documents", apply_semantic_documents_tenant_migration),
+    # 010 was missing here: tenants created before it never got conversation tables.
+    PendingTenantMigration("010_conversation_messages", apply_conversation_messages_tenant_migration),
+    PendingTenantMigration("011_booking_integrity", apply_booking_integrity_tenant_migration),
 )
 
 

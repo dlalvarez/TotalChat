@@ -59,3 +59,20 @@ def test_apply_pending_semantic_documents_migration_is_idempotent():
     again = apply_pending_migrations_to_schema(connection, "tenant_alpha", (migration,))
     assert applied == ["009_semantic_documents"]
     assert again == []
+
+
+def test_runner_includes_conversation_and_booking_integrity_migrations():
+    from app.tenancy.migrate_existing_tenants import TENANT_MIGRATIONS
+
+    versions = [migration.version for migration in TENANT_MIGRATIONS]
+    assert versions[-2:] == ["010_conversation_messages", "011_booking_integrity"]
+
+
+def test_booking_integrity_migration_is_a_noop_outside_postgresql():
+    from sqlalchemy import create_engine
+
+    from app.tenancy.schema import apply_booking_integrity_tenant_migration
+
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    with engine.begin() as connection:
+        apply_booking_integrity_tenant_migration(connection, "tenant_alpha")

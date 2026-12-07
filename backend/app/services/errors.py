@@ -27,3 +27,15 @@ class SlotNotAvailable(BusinessRuleViolation):
 
 class PricingNotFound(ResourceNotFound):
     """Raised when no active practitioner-service price matches the payer plan."""
+
+
+EXCLUSION_VIOLATION_SQLSTATE = "23P01"
+
+
+def is_exclusion_violation(exc: BaseException) -> bool:
+    """True for PostgreSQL exclusion-constraint violations (double booking)."""
+
+    original = getattr(exc, "orig", None)
+    return getattr(original, "sqlstate", None) == EXCLUSION_VIOLATION_SQLSTATE or (
+        getattr(original, "pgcode", None) == EXCLUSION_VIOLATION_SQLSTATE
+    )
