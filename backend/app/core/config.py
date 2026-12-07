@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     embeddings_api_key: str | None = None
     embeddings_model: str = "text-embedding-3-small"
     embedding_dimensions: int = 1536
+    business_timezone: str = "America/Bogota"
+    assistant_display_name: str = "Asistente"
+    assistant_friendly_name: str | None = None
+    organization_display_name: str | None = None
     telegram_bot_token: str | None = None
     telegram_bot_identifier: str | None = None
     telegram_webhook_secret: str | None = None
