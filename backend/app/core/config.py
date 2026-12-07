@@ -27,12 +27,14 @@ class Settings(BaseSettings):
     embeddings_model: str = "text-embedding-3-small"
     embedding_dimensions: int = 1536
     business_timezone: str = "America/Bogota"
+    session_idle_hours: float = Field(default=24, gt=0)
     assistant_display_name: str = "Asistente"
     assistant_friendly_name: str | None = None
     organization_display_name: str | None = None
     telegram_bot_token: str | None = None
     telegram_bot_identifier: str | None = None
     telegram_webhook_secret: str | None = None
+    telegram_tokens_dir: str | None = None
 
     @property
     def effective_llm_api_key(self) -> str | None:

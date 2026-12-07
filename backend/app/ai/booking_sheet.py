@@ -2,8 +2,7 @@
 
 Only write tools (``app.ai.booking_tools``) change it, after validating against
 PostgreSQL. The language model reads it through :meth:`BookingSheet.render`, a
-short natural-language summary with no internal identifiers. It replaces
-``InitialBookingContext``, ``BookingConversationState`` and the booking graph.
+short natural-language summary with no internal identifiers.
 """
 
 from __future__ import annotations
@@ -110,6 +109,7 @@ class BookingSheet(BaseModel):
     booking_status: str | None = Field(default=None, max_length=64)
     offered: list[OfferedOption] = Field(default_factory=list, max_length=MAX_OFFERED_OPTIONS)
     summary: str | None = Field(default=None, max_length=MAX_SUMMARY_CHARS)
+    summarized_messages: int = Field(default=0, ge=0)
 
     # ---- persistence -------------------------------------------------
 
@@ -191,10 +191,10 @@ class BookingSheet(BaseModel):
     def reset(self) -> None:
         """Start over, keeping only the conversation summary."""
 
-        summary = self.summary
+        summary, summarized = self.summary, self.summarized_messages
         for name in type(self).model_fields:
             setattr(self, name, type(self).model_fields[name].get_default(call_default_factory=True))
-        self.summary = summary
+        self.summary, self.summarized_messages = summary, summarized
 
     def _clear_booking(self) -> None:
         self.booking_id = None

@@ -1,3 +1,5 @@
+> **Documento histórico.** Consolidado de las versiones iniciales de la documentación; no se mantiene. Las fuentes vigentes son `README.md`, `CLAUDE.md`, `docs/` y `specs/`. Para la capa conversacional, ver `docs/CONVERSATION_ORCHESTRATION.md` (DEV-001).
+
 # TotalChat - Documentación Completa Consolidada v5
 
 Documento consolidado para SDD, Spec Kit y Codex.

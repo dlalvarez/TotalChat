@@ -19,7 +19,7 @@ from typing import Any, Mapping, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.ai.agent_prompt import (
@@ -29,7 +29,7 @@ from app.ai.agent_prompt import (
     resolve_conversation_assistant_identity,
 )
 from app.ai.availability_tools import AvailabilityTools
-from app.ai.booking_sheet import BookingSheet
+from app.ai.booking_sheet import MAX_SUMMARY_CHARS, BookingSheet
 from app.ai.booking_tools import BookingToolbox, make_booking_creator
 from app.ai.pricing_tools import PricingTools
 from app.ai.providers import LLMMessage, LLMProvider, LLMToolDefinition
@@ -46,7 +46,13 @@ TECHNICAL_FALLBACK = (
 )
 MAX_TOOL_ROUNDS = 4
 HISTORY_LIMIT = 20
-HISTORY_BATCH_SIZE = 40
+HISTORY_SCAN = 200
+SUMMARY_BATCH = 10
+SUMMARY_PROMPT = """\
+Resume en español, en máximo 5 frases, lo que el usuario y el asistente han hablado en
+este chat de reservas: qué busca el usuario, qué decidió y qué quedó pendiente. Parte del
+resumen anterior si existe. No incluyas números de documento, teléfonos ni direcciones.
+Devuelve solo el resumen."""
 MAX_MESSAGE_CHARS = 2_000
 DEFAULT_TIMEZONE = "America/Bogota"
 
@@ -116,6 +122,7 @@ class BookingAgentInvoker:
         else:
             if content.strip():
                 content, code = strip_internal_identifiers(content), "agent_response"
+                self._refresh_summary(conversation.id, toolbox.sheet)
             else:
                 logger.warning("Booking agent turn failed reason=empty_model_output")
                 content, code = TECHNICAL_FALLBACK, "empty_output"
@@ -145,6 +152,47 @@ class BookingAgentInvoker:
         logger.info("Booking agent reached tool round limit rounds=%d", MAX_TOOL_ROUNDS)
         return self._llm.complete(messages).content or ""
 
+    def _refresh_summary(self, conversation_id: UUID, sheet: BookingSheet) -> None:
+        """Fold messages leaving the history window into the sheet summary.
+
+        Runs only when at least SUMMARY_BATCH messages have left the window since
+        the last summary, so long chats keep their context at one extra call per
+        ten messages. Failures keep the previous summary.
+        """
+
+        total = self._session.scalar(
+            select(func.count()).select_from(Message).where(Message.conversation_session_id == conversation_id)
+        ) or 0
+        leaving = total - HISTORY_LIMIT - sheet.summarized_messages
+        if leaving < SUMMARY_BATCH:
+            return
+        older = self._session.scalars(
+            select(Message)
+            .where(Message.conversation_session_id == conversation_id)
+            .order_by(Message.created_at, Message.id)
+            .offset(sheet.summarized_messages)
+            .limit(leaving)
+        ).all()
+        transcript = "\n".join(
+            f"{'Usuario' if m.direction == 'incoming' else 'Asistente'}: {m.content[:500]}"
+            for m in older if _is_visible(m)
+        )
+        previous = f"Resumen anterior: {sheet.summary}\n\n" if sheet.summary else ""
+        try:
+            response = self._llm.complete([
+                LLMMessage(role="system", content=SUMMARY_PROMPT),
+                LLMMessage(role="user", content=f"{previous}Conversación:\n{transcript}"),
+            ])
+        except Exception as exc:
+            logger.warning("Conversation summary failed exception_type=%s", type(exc).__name__)
+            return
+        summary = strip_internal_identifiers((response.content or "").strip())
+        if not summary:
+            logger.warning("Conversation summary failed reason=empty_model_output")
+            return
+        sheet.summary = summary[:MAX_SUMMARY_CHARS]
+        sheet.summarized_messages = total - HISTORY_LIMIT
+
     def _build_messages(
         self, sheet: BookingSheet, conversation_id: UUID, message_text: str
     ) -> list[LLMMessage]:
@@ -155,7 +203,7 @@ class BookingAgentInvoker:
             ),
             LLMMessage(role="system", content=sheet.render()),
         ]
-        for item in load_visible_history(self._session, conversation_id):
+        for item in load_visible_history(self._session, conversation_id, current_text=message_text):
             messages.append(LLMMessage(
                 role="user" if item.direction == "incoming" else "assistant",
                 content=item.content[:MAX_MESSAGE_CHARS],
@@ -195,46 +243,34 @@ def _active_tenant_context(session: Session, tenant_id: UUID) -> TenantContext |
 
 
 def load_visible_history(
-    session: Session, conversation_id: UUID, *, limit: int = HISTORY_LIMIT
+    session: Session,
+    conversation_id: UUID,
+    *,
+    current_text: str | None = None,
+    limit: int = HISTORY_LIMIT,
 ) -> list[Message]:
-    """Last ``limit`` delivered messages, oldest first, excluding the current one.
+    """Last ``limit`` delivered messages before the one being answered, oldest first.
 
-    Walks backward in keyset pages ordered by ``(created_at, id)``; served by the
-    index added in PR 3.1. The newest incoming message is the one being answered.
+    Anything newer than the current message (the user may have kept typing while
+    this turn waited for the conversation lock) is left for its own turn. The
+    current message is the newest incoming one with ``current_text``; without a
+    match, the newest incoming message is assumed. Served by the index
+    ``ix_messages_conversation_created`` (migration 011).
     """
 
-    visible: list[Message] = []
-    cursor: tuple[datetime, UUID] | None = None
-    current_skipped = False
-    while len(visible) < limit:
-        conditions = [Message.conversation_session_id == conversation_id]
-        if cursor is not None:
-            created_at, message_id = cursor
-            conditions.append(or_(
-                Message.created_at < created_at,
-                and_(Message.created_at == created_at, Message.id < message_id),
-            ))
-        batch = list(session.scalars(
-            select(Message)
-            .where(*conditions)
-            .order_by(Message.created_at.desc(), Message.id.desc())
-            .limit(HISTORY_BATCH_SIZE)
-        ).all())
-        if not batch:
-            break
-        for message in batch:
-            if not current_skipped and message.direction == "incoming":
-                current_skipped = True
-                continue
-            if _is_visible(message):
-                visible.append(message)
-                if len(visible) == limit:
-                    break
-        oldest = batch[-1]
-        cursor = (oldest.created_at, oldest.id)
-        if len(batch) < HISTORY_BATCH_SIZE:
-            break
-    return list(reversed(visible))
+    recent = list(session.scalars(
+        select(Message)
+        .where(Message.conversation_session_id == conversation_id)
+        .order_by(Message.created_at.desc(), Message.id.desc())
+        .limit(HISTORY_SCAN)
+    ).all())
+    incoming = [index for index, m in enumerate(recent) if m.direction == "incoming"]
+    current = next(
+        (index for index in incoming if current_text is not None and recent[index].content == current_text),
+        incoming[0] if incoming else -1,
+    )
+    older = recent[current + 1:]
+    return list(reversed([m for m in older if _is_visible(m)][:limit]))
 
 
 def _is_visible(message: Message) -> bool:

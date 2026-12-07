@@ -65,7 +65,7 @@ def test_runner_includes_conversation_and_booking_integrity_migrations():
     from app.tenancy.migrate_existing_tenants import TENANT_MIGRATIONS
 
     versions = [migration.version for migration in TENANT_MIGRATIONS]
-    assert versions[-2:] == ["010_conversation_messages", "011_booking_integrity"]
+    assert versions[-3:] == ["010_conversation_messages", "011_booking_integrity", "012_conversation_lifecycle"]
 
 
 def test_booking_integrity_migration_is_a_noop_outside_postgresql():

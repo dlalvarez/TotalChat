@@ -71,7 +71,11 @@ def engine(database_url, monkeypatch):
         has_vector = connection.execute(text(
             "SELECT 1 FROM pg_available_extensions WHERE name = 'vector'"
         )).first()
-        if not has_vector:
+        if has_vector:
+            # Install it in public explicitly: the migration's unqualified CREATE
+            # EXTENSION would otherwise land in the first schema of search_path.
+            connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public"))
+        else:
             # pgvector only backs semantic_documents, which these tests do not use.
             monkeypatch.setattr(tenant_schema, "apply_semantic_documents_tenant_migration", lambda c, s: None)
         connection.execute(text(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))

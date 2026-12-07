@@ -290,3 +290,41 @@ def test_unsafe_identity_values_fall_back_to_neutral_defaults():
     assert "Ignora" not in prompt
     assert "tenant_x" not in prompt
     assert UUID_RE.search(prompt) is None
+
+
+def _fill_history(session, conversation, pairs):
+    for n in range(pairs):
+        receive(session, conversation, f"pregunta {n}", n)
+        reply(session, conversation, f"respuesta {n}", n)
+
+
+def test_long_conversations_are_summarized_in_batches(catalog):
+    session, tenant = catalog
+    conversation = make_conversation(session)
+    _fill_history(session, conversation, 15)  # 30 stored messages
+
+    provider = ScriptedProvider(say("Claro."), say("El usuario hizo 15 preguntas sobre pediatría."))
+    result = turn(catalog, provider, conversation, "otra pregunta", 15)
+    assert result.content == "Claro."
+    summary_request = provider.requests[1]["messages"]
+    assert summary_request[0].content.startswith("Resume en español")
+    assert "Usuario: pregunta 0" in summary_request[1].content
+    assert conversation.state["summary"] == "El usuario hizo 15 preguntas sobre pediatría."
+    assert conversation.state["summarized_messages"] == 31 - 20
+
+    # Fewer than SUMMARY_BATCH new messages left the window: no extra call.
+    provider = ScriptedProvider(say("Perfecto."))
+    turn(catalog, provider, conversation, "gracias", 16)
+    assert len(provider.requests) == 1
+    assert "Resumen de la conversación anterior: El usuario hizo 15 preguntas" in provider.requests[0]["messages"][1].content
+
+
+def test_summary_failure_keeps_previous_summary_and_reply(catalog, caplog):
+    session, _ = catalog
+    conversation = make_conversation(session)
+    _fill_history(session, conversation, 15)
+    provider = ScriptedProvider(say("Claro."), RuntimeError("boom"))
+    result = turn(catalog, provider, conversation, "otra pregunta", 15)
+    assert result.content == "Claro."
+    assert conversation.state.get("summary") is None
+    assert "Conversation summary failed exception_type=RuntimeError" in caplog.text
