@@ -1,6 +1,9 @@
 # AI_BOUNDARIES.md  
 # Límites de IA en TotalChat
 
+
+> **Nota (2026-12-06, DEV-001):** las secciones de las fases 7A.2, 7A.3, 7A.9 y 8A.6-8A.9 describen un diseño reemplazado (intérprete JSON, grafo determinístico, guardas por regex). La arquitectura vigente está en `docs/CONVERSATION_ORCHESTRATION.md`. Los principios de las secciones 1 a 10 siguen vigentes.
+
 ## 1. Principio central
 
 La IA conversa y orquesta, pero no es la fuente de verdad.

@@ -409,17 +409,13 @@ Usos iniciales:
 
 La verdad siempre está en PostgreSQL.
 
-### 10.1. Contrato de estado conversacional (Fase 7A.2)
+### 10.1. Estado conversacional y orquestación (DEV-001)
 
-`BookingConversationState` define el contrato interno JSON para estado temporal futuro. Contiene el `tenant_id` que el backend ya resolvió y referencias internas necesarias para coordinar una reserva, pero nunca `schema_name`, razonamiento del proveedor, prompts ni secretos. La deserialización valida enums, timestamps, campos permitidos y metadata antes de aceptar el estado.
-
-Este contrato todavía no se conecta a Redis ni a LangGraph. Tampoco consulta PostgreSQL: las referencias no constituyen confirmación de disponibilidad, precio, cita o pago, y PostgreSQL continúa como fuente de verdad.
-
-### 10.2. Booking graph base (Fase 7A.3)
-
-`run_booking_graph` implementa temporalmente un adapter local y determinista previo al runtime LangGraph completo. Sus nodos normalizan una copia del estado, detectan campos faltantes, clasifican y avanzan la etapa, y preparan un `BookingGraphResult` testeable.
-
-El adapter no contiene tools reales ni acceso a DB, Redis, red o LLM. Sus acciones son señales internas de coordinación y no confirman precios, disponibilidad, citas o pagos. El backend entrega `tenant_id` ya resuelto y el graph no recibe ni selecciona `schema_name`.
+`BookingConversationState` (7A.2) y `run_booking_graph` (7A.3) se eliminaron. El estado
+conversacional es `BookingSheet`, persistido en `conversation_sessions.state` y escrito solo
+por las tools del agente; la orquestación es `BookingAgentInvoker`. Ver
+`docs/CONVERSATION_ORCHESTRATION.md`. PostgreSQL sigue siendo la fuente de verdad y el
+agente no recibe ni selecciona `schema_name`.
 
 ### 10.3. Tools de servicios (Fase 7A.4)
 

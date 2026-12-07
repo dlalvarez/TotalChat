@@ -8,8 +8,8 @@ El sistema combina:
 - PostgreSQL como fuente de verdad.
 - Multi-tenancy mediante schema PostgreSQL por tenant.
 - pgvector para búsqueda semántica.
-- Redis para estado temporal, holds y locks.
-- LangGraph/LangChain para el agente conversacional.
+- Locks de fila y restricciones de PostgreSQL para concurrencia (sin Redis por ahora).
+- Un agente conversacional con tool-calling propio (ver `docs/CONVERSATION_ORCHESTRATION.md`).
 - OpenAI como proveedor LLM inicial.
 - Abstracción LLMProvider para permitir proveedores futuros como Ollama.
 - Consola administrativa web.
@@ -22,6 +22,9 @@ El sistema combina:
 - n8n como automatización complementaria, no como core.
 
 ## Documentos principales
+
+- `CLAUDE.md`: reglas para agentes de código (prevalecen en la capa conversacional, ver DEV-001).
+- `docs/CONVERSATION_ORCHESTRATION.md`: arquitectura conversacional vigente.
 
 - `docs/CONSTITUTION.md`: reglas rectoras obligatorias.
 - `docs/ARCHITECTURE.md`: arquitectura técnica y decisiones estructurales.
