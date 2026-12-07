@@ -6,7 +6,8 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.ai.conversation_invoker import NaturalConversationAgentInvoker
+from app.ai.agent_prompt import ConversationAssistantIdentity
+from app.ai.agent_runtime import BookingAgentInvoker
 from app.ai.providers import create_llm_provider
 from app.channels.telegram import TelegramHTTPClient, TelegramUpdate, TelegramWebhookService
 from app.core.config import Settings, get_settings
@@ -23,8 +24,16 @@ def get_telegram_service(
     session: Session = Depends(get_db_session), settings: Settings = Depends(get_settings)
 ) -> TelegramWebhookService:
     client = TelegramHTTPClient(settings.telegram_bot_token) if settings.telegram_bot_token else None
-    invoker = NaturalConversationAgentInvoker(
-        session, create_llm_provider(), enable_service_tools=True
+    invoker = BookingAgentInvoker(
+        session,
+        create_llm_provider(),
+        assistant_identity=ConversationAssistantIdentity(
+            display_name=settings.assistant_display_name,
+            friendly_name=settings.assistant_friendly_name,
+            organization_display_name=settings.organization_display_name,
+        ),
+        timezone=settings.business_timezone,
+        channel="telegram",
     )
     return TelegramWebhookService(session, agent_invoker=invoker, telegram_client=client)
 

@@ -25,6 +25,14 @@ MAX_SUMMARY_CHARS = 1_500
 Modality = Literal["in_person", "virtual"]
 
 _MODALITY_LABELS = {"in_person": "presencial", "virtual": "virtual"}
+BOOKING_STATUS_LABELS = {
+    "tentative": "pendiente de confirmación",
+    "pending_payment": "pendiente de pago",
+    "pending_payment_evidence": "pendiente del comprobante de pago",
+    "pending_manual_payment_review": "pago en revisión",
+    "confirmed": "confirmada",
+    "confirmed_without_payment": "confirmada",
+}
 _WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 _MONTHS = (
     "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
@@ -242,7 +250,8 @@ class BookingSheet(BaseModel):
             "- Paciente: " + (self.patient.full_name if self.patient else "sin identificar")
         )
         if self.booking_id is not None:
-            lines.append(f"- Reserva creada, estado: {self.booking_status or 'registrada'}")
+            status = BOOKING_STATUS_LABELS.get(self.booking_status or "", "registrada")
+            lines.append(f"- Reserva creada, estado: {status}")
         missing = self.missing()
         if missing and self.booking_id is None:
             lines.append("Falta: " + ", ".join(missing))

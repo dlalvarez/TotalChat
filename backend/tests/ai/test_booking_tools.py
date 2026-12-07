@@ -7,6 +7,7 @@ import uuid
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from app.ai.availability_tools import AvailabilityTools
 from app.ai.booking_sheet import BookingSheet
@@ -19,6 +20,7 @@ from app.ai.booking_tools import (
 )
 from app.ai.pricing_tools import PricingTools
 from app.ai.service_tools import ServiceTools
+from app.models.public import Tenant
 from app.models.tenant import (
     AvailabilityException,
     AvailabilityRule,
@@ -52,7 +54,14 @@ TABLES = [
 
 @pytest.fixture
 def catalog():
-    engine = create_engine("sqlite+pysqlite:///:memory:")
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    with engine.connect() as connection:
+        connection.exec_driver_sql("ATTACH DATABASE ':memory:' AS public")
+    Tenant.__table__.create(engine)
     for table in TABLES:
         table.create(engine)
     session = Session(engine)
@@ -97,8 +106,10 @@ def catalog():
             start_time=time(9), end_time=time(10), valid_from=date(2026, 7, 1), status="active",
         ),
     ])
+    tenant_row = Tenant(name="Clínica Infantil", slug="infantil", schema_name="tenant_infantil", status="active")
+    session.add(tenant_row)
     session.commit()
-    tenant = TenantContext(tenant_id=uuid.uuid4(), slug="infantil", schema_name="tenant_infantil")
+    tenant = TenantContext(tenant_id=tenant_row.id, slug="infantil", schema_name="tenant_infantil")
     yield session, tenant
     session.close()
     engine.dispose()
@@ -157,7 +168,7 @@ def test_full_booking_flow_writes_sheet_and_creates_tentative_booking(catalog):
 
     created = call(box, "confirmar_reserva", usuario_acepto_resumen=True)
     assert created["resultado"] == "reserva_creada"
-    assert created["estado"] == "tentative"
+    assert created["estado"] == "pendiente de confirmación"
     assert created["total"] == "15000"
     assert box.sheet.booking_id is not None
 

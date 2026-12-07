@@ -128,7 +128,7 @@ def test_render_is_natural_language_without_identifiers():
     assert "Particular (80000 COP)" in text
     assert "miércoles 9 de diciembre, 08:30" in text
     assert "1) miércoles 9 de diciembre, 08:30; 2) miércoles 9 de diciembre, 09:00" in text
-    assert "Reserva creada, estado: tentative" in text
+    assert "Reserva creada, estado: pendiente de confirmación" in text
     for internal in ("service_resolution", "next_expected_action", "stage=", "intent="):
         assert internal not in text
 

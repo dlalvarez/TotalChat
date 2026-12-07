@@ -19,6 +19,7 @@ from uuid import UUID
 
 from app.ai.availability_tools import AvailabilityRequest, AvailabilityTools
 from app.ai.booking_sheet import (
+    BOOKING_STATUS_LABELS,
     BookingSheet,
     OfferedOption,
     SheetPatient,
@@ -433,7 +434,10 @@ class BookingToolbox:
 
     def _confirmar_reserva(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.sheet.booking_id is not None:
-            return {"resultado": "ya_creada", "estado": self.sheet.booking_status}
+            return {
+                "resultado": "ya_creada",
+                "estado": BOOKING_STATUS_LABELS.get(self.sheet.booking_status or "", "registrada"),
+            }
         missing = self.sheet.missing()
         if missing:
             return {"resultado": "faltan_datos", "faltan": missing}
@@ -461,7 +465,7 @@ class BookingToolbox:
         sheet.record_booking(outcome.booking_id, outcome.status)
         return {
             "resultado": "reserva_creada",
-            "estado": outcome.status,
+            "estado": BOOKING_STATUS_LABELS.get(outcome.status, "registrada"),
             "total": outcome.total_amount,
             "moneda": outcome.currency,
             "resumen": self._summary(),
