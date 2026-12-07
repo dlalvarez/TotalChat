@@ -352,7 +352,8 @@ def test_documented_example_does_not_pair_openai_embedding_model_with_deepinfra(
     assert values["TOTALCHAT_EMBEDDINGS_BASE_URL"] == "https://api.openai.com/v1"
     assert values["TOTALCHAT_EMBEDDING_DIMENSIONS"] == "1536"
     assert values["TOTALCHAT_LLM_MAX_RETRIES"] == "0"
-    assert values["TOTALCHAT_LLM_MAX_COMPLETION_TOKENS"] == "256"
+    assert values["TOTALCHAT_LLM_MAX_COMPLETION_TOKENS"] == "1024"
+    assert values["TOTALCHAT_LLM_DISABLE_THINKING"] == "true"
     assert "# TOTALCHAT_LLM_REASONING_EFFORT=none" in env_example.read_text()
 
 
