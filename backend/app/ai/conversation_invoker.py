@@ -173,10 +173,44 @@ class NaturalConversationAgentInvoker:
         try:
             payload = json.loads(response.content)
             return InitialConversationProposal.model_validate(payload)
-        except (TypeError, ValueError, json.JSONDecodeError):
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            # Never silent: a failed parse leaves the booking state untouched, so
+            # operators must be able to see how often it happens and why. Only
+            # structural facts are logged, never the model or user text.
+            logger.warning(
+                "Conversation proposal parse failed reason=%s exception_type=%s "
+                "content_chars=%d model=%s provider=%s",
+                classify_proposal_failure(response.content),
+                type(exc).__name__,
+                len(response.content) if isinstance(response.content, str) else -1,
+                getattr(response, "model", "unknown"),
+                getattr(response, "provider", "unknown"),
+            )
             return InitialConversationProposal(
                 intent=InitialConversationIntent.CASUAL_CONVERSATION
             )
+
+
+def classify_proposal_failure(content: object) -> str:
+    """Return a stable, content-free category for an unparseable proposal."""
+
+    if not isinstance(content, str):
+        return "non_text"
+    stripped = content.strip()
+    if not stripped:
+        return "empty"
+    lowered = stripped.lower()
+    if lowered.startswith("<think") or "</think>" in lowered:
+        return "reasoning_block"
+    if stripped.startswith("```"):
+        return "code_fence"
+    if not stripped.startswith("{"):
+        return "prose_before_json"
+    try:
+        json.loads(stripped)
+    except json.JSONDecodeError:
+        return "invalid_json"
+    return "schema_mismatch"
 
 
 def update_initial_booking_context(

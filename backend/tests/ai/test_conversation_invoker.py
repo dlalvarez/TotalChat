@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.ai.conversation_invoker import (
     NaturalConversationAgentInvoker,
     _response_guard,
+    classify_proposal_failure,
     _safe_context_instruction,
     update_initial_booking_context,
 )
@@ -909,3 +910,49 @@ def test_llm_interpreter_returns_structured_proposal_without_persisting_raw_outp
     assert "pregunta sobre si algo ya cambió" in proposal_prompt
     assert "Interpreta significado" in proposal_prompt
     assert str(repository.record.service_id) not in repr(provider.calls)
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        ("", "empty"),
+        ("   ", "empty"),
+        ("<think>razonando sobre pediatría</think>{\"intent\":\"booking_request\"}", "reasoning_block"),
+        ("```json\n{\"intent\":\"booking_request\"}\n```", "code_fence"),
+        ("Claro, aquí está: {\"intent\":\"booking_request\"}", "prose_before_json"),
+        ("{\"intent\": ", "invalid_json"),
+        ("{\"intent\":\"not_an_intent\"}", "schema_mismatch"),
+        (None, "non_text"),
+    ],
+)
+def test_classify_proposal_failure_returns_content_free_categories(content, reason):
+    assert classify_proposal_failure(content) == reason
+
+
+def test_unparseable_proposal_is_logged_without_user_or_model_text(caplog):
+    class ThinkingProvider:
+        def complete(self, messages, *, tools=()):
+            if messages[0].content.startswith("Interpreta"):
+                return LLMResponse(
+                    content="<think>el paciente Juan Pérez quiere pediatría</think>{}",
+                    model="qwen-test",
+                    provider="fake",
+                )
+            return LLMResponse(content="Hola", model="qwen-test", provider="fake")
+
+    engine = make_database()
+    with Session(engine) as session:
+        conversation = ConversationSession(channel_type="telegram", external_user_id="u-parse")
+        session.add(conversation)
+        session.flush()
+        NaturalConversationAgentInvoker(session, ThinkingProvider()).invoke(
+            tenant_id=uuid.uuid4(),
+            conversation=conversation,
+            message_text="Soy Juan Pérez, quiero pediatría",
+        )
+
+    assert "Conversation proposal parse failed reason=reasoning_block" in caplog.text
+    assert "model=qwen-test" in caplog.text
+    assert "Juan" not in caplog.text
+    assert "pediatría" not in caplog.text
+    assert conversation.state["intent"] == "casual_conversation"
