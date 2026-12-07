@@ -500,3 +500,111 @@ def apply_conversation_messages_tenant_migration(connection: Connection, schema_
             '''
         )
     )
+
+
+BOOKING_OVERLAP_CONSTRAINT = "ex_bookings_practitioner_no_overlap"
+
+
+class BookingOverlapError(RuntimeError):
+    """Existing overlapping bookings prevent creating the exclusion constraint."""
+
+
+def _active_booking_statuses_sql() -> str:
+    # Single source of truth: the statuses the availability service treats as
+    # occupying a slot. Values are internal constants, never user input.
+    from app.services.availability import InternalSchedulingProvider
+
+    statuses = sorted(InternalSchedulingProvider.ACTIVE_STATUSES)
+    if not all(re.fullmatch(r"[a-z_]+", status) for status in statuses):
+        raise ValueError("Unexpected booking status literal")
+    return ", ".join(f"'{status}'" for status in statuses)
+
+
+def apply_booking_integrity_tenant_migration(connection: Connection, schema_name: str) -> None:
+    """Make double booking impossible in the database and index the hot paths.
+
+    PostgreSQL only. Takes ACCESS EXCLUSIVE on bookings while the GiST index
+    behind the constraint is built, and SHARE on messages and bookings for the
+    two B-tree indexes. Refuses to run, changing nothing, if overlapping active
+    bookings already exist.
+    """
+
+    if not is_valid_tenant_schema_name(schema_name):
+        raise ValueError("Invalid tenant schema name")
+    if connection.dialect.name != "postgresql":
+        return
+    statuses = _active_booking_statuses_sql()
+
+    connection.execute(text("CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA public"))
+
+    overlaps = connection.execute(
+        text(
+            f'''
+            SELECT count(*)
+            FROM "{schema_name}".bookings a
+            JOIN "{schema_name}".bookings b
+              ON a.practitioner_id = b.practitioner_id
+             AND a.id < b.id
+             AND tstzrange(a.starts_at, a.ends_at, '[)') && tstzrange(b.starts_at, b.ends_at, '[)')
+            WHERE a.status IN ({statuses}) AND b.status IN ({statuses})
+            '''
+        )
+    ).scalar_one()
+    if overlaps:
+        raise BookingOverlapError(
+            f"{schema_name}: {overlaps} overlapping active booking pair(s); resolve them before migrating"
+        )
+
+    exists = connection.execute(
+        text(
+            '''
+            SELECT 1 FROM pg_constraint c
+            JOIN pg_namespace n ON n.oid = c.connamespace
+            WHERE n.nspname = :schema AND c.conname = :name
+            '''
+        ),
+        {"schema": schema_name, "name": BOOKING_OVERLAP_CONSTRAINT},
+    ).first()
+    if exists is None:
+        connection.execute(
+            text(
+                f'''
+                ALTER TABLE "{schema_name}".bookings
+                ADD CONSTRAINT {BOOKING_OVERLAP_CONSTRAINT}
+                EXCLUDE USING gist (
+                    practitioner_id WITH =,
+                    tstzrange(starts_at, ends_at, '[)') WITH &&
+                )
+                WHERE (status IN ({statuses}))
+                '''
+            )
+        )
+
+    # Plain CREATE INDEX: this runs inside the migration transaction. For large
+    # existing tables, build them first with deployment/sql/011_booking_integrity_concurrent.sql
+    # and these statements become no-ops.
+    connection.execute(
+        text(
+            f'''
+            CREATE INDEX IF NOT EXISTS ix_messages_conversation_created
+            ON "{schema_name}".messages (conversation_session_id, created_at DESC, id DESC)
+            '''
+        )
+    )
+    connection.execute(
+        text(
+            f'''
+            CREATE INDEX IF NOT EXISTS ix_bookings_practitioner_starts
+            ON "{schema_name}".bookings (practitioner_id, starts_at)
+            '''
+        )
+    )
+    connection.execute(
+        text(
+            f'''
+            INSERT INTO "{schema_name}".tenant_schema_migrations (version)
+            VALUES ('011_booking_integrity')
+            ON CONFLICT (version) DO NOTHING
+            '''
+        )
+    )

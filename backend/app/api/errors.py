@@ -5,7 +5,9 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.services.errors import BusinessRuleViolation, ConflictError, DomainValidationError, ResourceNotFound, SlotNotAvailable
+from sqlalchemy.exc import IntegrityError
+
+from app.services.errors import BusinessRuleViolation, ConflictError, DomainValidationError, ResourceNotFound, SlotNotAvailable, is_exclusion_violation
 
 
 def api_error_response(code: str, message: str, status_code: int, details: dict | None = None) -> JSONResponse:
@@ -36,3 +38,11 @@ async def http_error_handler(_request: Request, exc: HTTPException) -> JSONRespo
 async def validation_error_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
     errors = jsonable_encoder(exc.errors())
     return api_error_response("VALIDATION_ERROR", "Invalid request parameters.", 422, {"errors": errors})
+
+
+async def integrity_error_handler(_request: Request, exc: IntegrityError) -> JSONResponse:
+    """Database-enforced rules reach clients as domain errors, never as raw SQL."""
+
+    if is_exclusion_violation(exc):
+        return api_error_response("SLOT_NOT_AVAILABLE", "Requested slot is not currently available.", 409)
+    return api_error_response("CONFLICT", "The request conflicts with existing data.", 409)

@@ -8,6 +8,7 @@ from typing import Protocol
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai.availability_tools import AvailabilityRequest, SQLAlchemyAvailabilityRepository
@@ -24,7 +25,7 @@ from app.models.tenant import (
     PractitionerServicePrice,
     Room,
 )
-from app.services.errors import ResourceNotFound, SlotNotAvailable
+from app.services.errors import ResourceNotFound, SlotNotAvailable, is_exclusion_violation
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,8 +167,14 @@ class SQLAlchemyAppointmentRepository:
             total_amount=price.price,
             pending_patient_data=patient.profile_status != "complete",
         )
-        self._session.add(booking)
-        self._session.flush()
+        try:
+            with self._session.begin_nested():
+                self._session.add(booking)
+                self._session.flush()
+        except IntegrityError as exc:
+            if is_exclusion_violation(exc):
+                raise SlotNotAvailable("Requested slot is not currently available") from exc
+            raise
         return self._result(booking)
 
     def get(self, appointment_id: UUID) -> AppointmentResult | None:

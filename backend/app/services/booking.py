@@ -6,6 +6,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import and_, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.tenant import (
@@ -21,7 +22,7 @@ from app.models.tenant import (
     Room,
     ServiceModality,
 )
-from app.services.errors import BusinessRuleViolation, DomainValidationError, PricingNotFound, ResourceNotFound
+from app.services.errors import BusinessRuleViolation, DomainValidationError, PricingNotFound, ResourceNotFound, SlotNotAvailable, is_exclusion_violation
 from app.services.availability import InternalSchedulingProvider, SchedulingProvider
 from app.tenancy.context import TenantContext
 
@@ -259,8 +260,16 @@ class BookingService:
             pending_patient_data=True,
             **snapshot,
         )
-        self.session.add(booking)
-        self.session.flush()
+        try:
+            # Savepoint: if the database rejects an overlapping booking, only this
+            # insert is rolled back and the caller's session stays usable.
+            with self.session.begin_nested():
+                self.session.add(booking)
+                self.session.flush()
+        except IntegrityError as exc:
+            if is_exclusion_violation(exc):
+                raise SlotNotAvailable("Requested slot is not currently available") from exc
+            raise
         return booking
 
     def confirm_booking(self, booking_id: UUID) -> Booking:
