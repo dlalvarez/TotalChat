@@ -2,8 +2,7 @@
 
 Only write tools (``app.ai.booking_tools``) change it, after validating against
 PostgreSQL. The language model reads it through :meth:`BookingSheet.render`, a
-short natural-language summary with no internal identifiers. It replaces
-``InitialBookingContext``, ``BookingConversationState`` and the booking graph.
+short natural-language summary with no internal identifiers.
 """
 
 from __future__ import annotations
