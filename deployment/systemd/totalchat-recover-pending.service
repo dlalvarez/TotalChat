@@ -1,0 +1,7 @@
+[Unit]
+Description=TotalChat: answer Telegram messages left without a reply
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/projects/totalchat/deployment/systemd/totalchat-recover-pending
