@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from datetime import timedelta
 import logging
 import secrets
 from typing import Any
@@ -45,7 +46,12 @@ def build_telegram_service(session: Session, settings: Settings) -> TelegramWebh
         timezone=settings.business_timezone,
         channel="telegram",
     )
-    return TelegramWebhookService(session, agent_invoker=invoker, telegram_client=client)
+    return TelegramWebhookService(
+        session,
+        agent_invoker=invoker,
+        telegram_client=client,
+        session_idle_timeout=timedelta(hours=settings.session_idle_hours),
+    )
 
 
 TurnAnswerer = Callable[[PendingTurn], None]
