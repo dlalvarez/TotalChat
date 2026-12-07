@@ -21,6 +21,8 @@ export TOTALCHAT_LLM_API_KEY="$(cat ~/docker/totalchat/secrets/deepinfra_api_key
 export TOTALCHAT_LLM_MODEL="Qwen/Qwen3.6-35B-A3B"
 export TOTALCHAT_LLM_TIMEOUT_SECONDS=30
 export TOTALCHAT_LLM_CAPTURE_REASONING="false"
+export TOTALCHAT_LLM_MAX_COMPLETION_TOKENS=1024
+export TOTALCHAT_LLM_DISABLE_THINKING="true"
 
 export TOTALCHAT_EMBEDDINGS_PROVIDER="openai"
 export TOTALCHAT_EMBEDDINGS_BASE_URL="https://api.openai.com/v1"

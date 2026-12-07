@@ -956,3 +956,27 @@ def test_unparseable_proposal_is_logged_without_user_or_model_text(caplog):
     assert "Juan" not in caplog.text
     assert "pediatría" not in caplog.text
     assert conversation.state["intent"] == "casual_conversation"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"intent":"booking_request","candidate_service":{"name":"pediatría"},"service_decision":"select"}',
+        '<think>quiere pediatría</think>{"intent":"booking_request","candidate_service":{"name":"pediatría"},"service_decision":"select"}',
+        '```json\n{"intent":"booking_request","candidate_service":{"name":"pediatría"},"service_decision":"select"}\n```',
+        'Aquí está: {"intent":"booking_request","candidate_service":{"name":"pediatría"},"service_decision":"select"}',
+    ],
+)
+def test_proposal_parsing_tolerates_common_model_wrappings(content):
+    class WrappingProvider:
+        def complete(self, messages, *, tools=()):
+            return LLMResponse(content=content, model="fake", provider="fake")
+
+    engine = make_database()
+    with Session(engine) as session:
+        invoker = NaturalConversationAgentInvoker(session, WrappingProvider())
+        result = invoker._interpret_proposal(InitialBookingContext(), "Quiero pediatría")
+
+    assert result.intent.value == "booking_request"
+    assert result.candidate_service.name == "pediatría"
+    assert result.service_decision.value == "select"

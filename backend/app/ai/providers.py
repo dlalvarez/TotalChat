@@ -79,6 +79,7 @@ def create_llm_provider() -> LLMProvider:
         reasoning_effort=settings.llm_reasoning_effort,
         max_retries=settings.llm_max_retries,
         max_completion_tokens=settings.llm_max_completion_tokens,
+        disable_thinking=settings.llm_disable_thinking,
     )
 
 
